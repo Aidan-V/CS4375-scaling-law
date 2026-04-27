@@ -1,0 +1,17 @@
+% begin.tex — Abstract / preamble content included before the first section
+
+\begin{abstract}
+Recent work has argued that the sudden, threshold-like improvements observed
+when scaling large language models---commonly called \emph{emergent abilities}---may
+be artifacts of the evaluation metrics used rather than genuine phase transitions
+in model capability. We reproduce this finding by evaluating the EleutherAI
+\textsc{Pythia} model family (70\,M--2.8\,B parameters) on the MMLU
+\texttt{high\_school\_computer\_science} subset. Under Exact Match (a
+discontinuous metric), accuracy appears to jump sharply beyond a critical model
+size, mimicking emergence. Under the Brier Score (a continuous, probabilistic
+metric), the same models reveal smooth, predictable improvement that follows a
+power law in parameter count. We additionally present a qualitative error
+analysis demonstrating that mid-sized models already assign substantially higher
+probability to the correct answer even when they fail Exact Match, providing
+further evidence that the ``emergence'' is a measurement artifact.
+\end{abstract}

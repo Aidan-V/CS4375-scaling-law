@@ -1,0 +1,2 @@
+Model_Size,Param_Count,Task,Discontinuous_Score,Continuous_Score,Inference_Tokens_Per_Sec
+70m,70000000,high_school_computer_science,0.3,0.4098,1403.1

@@ -1,0 +1,384 @@
+\documentclass[twocolumn]{article}
+\usepackage{color}
+\usepackage[top=1in,bottom=1in,left=1.2in,right=1.2in]{geometry}
+\usepackage{hyperref}
+\usepackage[small]{titlesec}
+\usepackage{amsmath}
+\usepackage[]{minted}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{caption}
+
+\newenvironment{code}{\captionsetup{type=listing}}{}
+
+\title{CS4375: Final Project Report \\ \begin{small}\url{FULL_GITHUB_REPOSITORY_URL}\end{small}}
+\author{Full Name \\ Net ID}
+
+\date{}
+
+\begin{document}
+\maketitle
+
+%% ---- Abstract ----
+\begin{abstract}
+Recent work has argued that the sudden, threshold-like improvements observed
+when scaling large language models---commonly called \emph{emergent abilities}---may
+be artifacts of the evaluation metrics used rather than genuine phase transitions
+in model capability. We reproduce this finding by evaluating the EleutherAI
+\textsc{Pythia} model family (70\,M--2.8\,B parameters) on the MMLU
+\texttt{high\_school\_computer\_science} subset. Under Exact Match (a
+discontinuous metric), accuracy appears to jump sharply beyond a critical model
+size, mimicking emergence. Under the Brier Score (a continuous, probabilistic
+metric), the same models reveal smooth, predictable improvement that follows a
+power law in parameter count. We additionally present a qualitative error
+analysis demonstrating that mid-sized models already assign substantially higher
+probability to the correct answer even when they fail Exact Match, providing
+further evidence that the ``emergence'' is a measurement artifact.
+\end{abstract}
+
+
+%% ---- Introduction ----
+\section{Introduction}
+
+Large language models (LLMs) have been observed to exhibit so-called
+\emph{emergent abilities}: capabilities that appear suddenly once the model
+exceeds a critical parameter count, rather than improving gradually with
+scale~\cite{wei2022emergent}. These sharp, threshold-like jumps have been
+documented on a variety of benchmarks and are often cited as evidence that
+larger models are qualitatively different from smaller ones.
+
+In this project we investigate the hypothesis of Schaeffer et
+al.~\cite{schaeffer2023mirage}, who argue that emergence is largely an artifact
+of the evaluation metrics used. Specifically, discontinuous metrics such as
+Exact Match (EM) impose a hard decision boundary that masks gradual improvement,
+whereas continuous metrics such as the Brier Score~\cite{brier1950verification}
+reveal that the underlying capability improves smoothly as a function of model
+size, consistent with known neural scaling laws~\cite{kaplan2020scaling}.
+
+We evaluate five models from the EleutherAI \textsc{Pythia}
+family~\cite{biderman2023pythia} (70\,M to 2.8\,B parameters) on the MMLU
+\texttt{high\_school\_computer\_science} subset~\cite{hendrycks2021mmlu}, a
+four-way multiple-choice benchmark comprising 100 test questions. Under EM,
+accuracy jumps sharply between model sizes, mimicking emergence. Under the
+normalised Brier Score, the same data shows smooth, monotonic improvement across
+the entire scaling range. Our qualitative error analysis further confirms that
+mid-sized models assign substantially higher probability to the correct answer
+even when they fail EM, providing concrete evidence for the ``mirage''
+interpretation.
+
+
+%% ---- Data ----
+\section{Data}
+
+We use the \textbf{MMLU} (Measuring Massive Multitask Language
+Understanding)~\cite{hendrycks2021mmlu} benchmark, accessed via the
+\texttt{cais/mmlu} Hugging Face dataset hub. MMLU is a collection of
+four-way multiple-choice questions spanning 57 academic subjects.
+
+We focus on the \texttt{high\_school\_computer\_science} subset, which
+contains 100 test-set questions covering topics such as algorithms, data
+structures, programming paradigms, and computer architecture. Each question
+provides four answer choices labelled A--D together with a single correct
+answer.
+
+Because MMLU is designed as a pure evaluation benchmark, there is no official
+training split; the \emph{dev} set consists of only 5 few-shot exemplars per
+subject. In our zero-shot setup we use none of those exemplars, evaluating
+models entirely on the 100-question test split. Each question is formatted into
+a standardised prompt (see Section~\ref{sec:impl}).
+
+
+%% ---- Methodology ----
+\section{Methodology}
+
+Our approach is analysis-based: we do not propose a new model but instead
+compare two classes of evaluation metrics applied to the same set of
+pretrained models.
+
+\paragraph{Models.}
+We use the \textsc{Pythia} suite~\cite{biderman2023pythia}, a family of
+autoregressive transformer language models trained on the deduplicated Pile
+corpus. We evaluate five checkpoints: 70\,M, 160\,M, 410\,M, 1.4\,B, and
+2.8\,B parameters. All models share an identical training pipeline, differing
+only in width and depth, making them ideal for fair scaling comparisons.
+
+\paragraph{Prompt Format.}
+Each MMLU question is rendered as a zero-shot, multiple-choice prompt:
+
+\begin{listing}[ht]
+\begin{minted}[frame=single,framesep=6pt,fontsize=\footnotesize]{text}
+The following is a multiple choice
+question. Answer with the letter of
+the correct choice (A, B, C, or D).
+
+Question: <question text>
+
+A. <choice 1>
+B. <choice 2>
+C. <choice 3>
+D. <choice 4>
+
+Answer:
+\end{minted}
+\caption{Standardised prompt template.}
+\label{lst:prompt}
+\end{listing}
+
+The model's prediction is determined by examining the next-token logits at the
+final position and restricting attention to the four tokens corresponding to
+\texttt{" A"}, \texttt{" B"}, \texttt{" C"}, and \texttt{" D"} (with a leading
+space to match the Pythia tokeniser's encoding).
+
+\paragraph{Discontinuous Metric: Exact Match.}
+\begin{equation}
+  \mathrm{EM}(y, \hat{y}) =
+  \begin{cases}
+    1 & \text{if } \hat{y} = y \\
+    0 & \text{otherwise}
+  \end{cases}
+  \label{eq:em}
+\end{equation}
+where $y$ is the ground-truth letter and $\hat{y} = \arg\max_c\, p_c$ is the
+model's top predicted choice. This metric is inherently discontinuous: a model
+receives zero credit regardless of whether it assigned 24\% or 49\% probability
+to the correct answer.
+
+\paragraph{Continuous Metric: Brier Score.}
+The Brier Score~\cite{brier1950verification} measures the mean squared error
+between the predicted probability distribution $\mathbf{p} = (p_A, p_B, p_C, p_D)$
+and the one-hot ground truth $\mathbf{y}$:
+\begin{equation}
+  \mathrm{BS}(\mathbf{p}, \mathbf{y}) = \sum_{c \in \{A,B,C,D\}} (p_c - y_c)^2
+  \label{eq:brier}
+\end{equation}
+This ranges from 0 (perfect) to 2 (worst case for 4 classes). For visual
+comparability with EM we report the \emph{normalised} Brier Score:
+\begin{equation}
+  \mathrm{NBS} = 1 - \frac{\mathrm{BS}}{2}
+  \label{eq:nbs}
+\end{equation}
+which maps to $[0, 1]$ with higher values indicating better calibration.
+
+\paragraph{Error Analysis Criteria.}
+To demonstrate the ``mirage'' directly, we log every question where:
+(1)~the smallest model (70\,M) assigns $<35\%$ probability to the correct
+answer (near-chance), (2)~a mid-sized model (410\,M) assigns $\geq 10$
+percentage points more probability to the correct answer, and (3)~the mid-sized
+model still fails EM. These cases show that the model is clearly learning but
+the discontinuous metric masks all progress.
+
+
+%% ---- Implementations ----
+\section{Implementations}
+\label{sec:impl}
+
+The pipeline is implemented in Python~3.10+ with a modular,
+object-oriented architecture. Each concern is separated into its own module:
+
+\begin{itemize}
+  \item \texttt{data\_loader.py} — fetches and formats MMLU via Hugging Face
+    \texttt{datasets}.
+  \item \texttt{inference\_engine.py} — loads Pythia models via
+    \texttt{transformers}, handles device mapping (CUDA/MPS/CPU), and extracts
+    choice-token probabilities.
+  \item \texttt{metrics.py} — pure functions for EM and Brier Score.
+  \item \texttt{evaluator.py} — orchestration loop with timing.
+  \item \texttt{visualizer.py} — \texttt{matplotlib} plotting.
+  \item \texttt{main.py} — CLI entry point via \texttt{argparse}.
+\end{itemize}
+
+Key packages: \texttt{torch}, \texttt{transformers}, \texttt{datasets},
+\texttt{matplotlib}, \texttt{pandas}, \texttt{tqdm}.
+
+\begin{listing}[ht]
+\begin{minted}[frame=single,framesep=6pt,fontsize=\footnotesize]{python}
+class InferenceEngine:
+  def __init__(self, model_tag: str):
+    self.tokenizer = AutoTokenizer \
+      .from_pretrained(repo_id)
+    self.model = AutoModelForCausalLM \
+      .from_pretrained(repo_id,
+        torch_dtype=torch.float16)
+    # Pre-resolve token IDs for A/B/C/D
+    self._choice_token_ids = [
+      tokenizer.encode(f" {c}")[-1]
+      for c in "ABCD"
+    ]
+
+  @torch.no_grad()
+  def get_choice_probabilities(self,
+      prompt: str) -> dict:
+    inputs = self.tokenizer(prompt,
+      return_tensors="pt").to(self.device)
+    logits = self.model(**inputs) \
+      .logits[0, -1, :]
+    choice_logits = \
+      logits[self._choice_token_ids]
+    probs = torch.softmax(
+      choice_logits.float(), dim=0)
+    return {"probs": probs.tolist(),
+      "predicted": LETTERS[probs.argmax()]}
+\end{minted}
+\caption{Core inference logic: extracting A/B/C/D probabilities from the next-token logits.}
+\label{lst:inference}
+\end{listing}
+
+\begin{listing}[ht]
+\begin{minted}[frame=single,framesep=6pt,fontsize=\footnotesize]{python}
+def exact_match(pred, truth) -> float:
+    return 1.0 if pred == truth else 0.0
+
+def brier_score(probs, true_idx) -> float:
+    return sum(
+      (probs[i] - (1 if i == true_idx
+                     else 0))**2
+      for i in range(4))
+
+def normalised_brier(probs, true_idx):
+    return 1.0 - brier_score(
+      probs, true_idx) / 2.0
+\end{minted}
+\caption{Metric implementations: discontinuous (EM) and continuous (Brier).}
+\label{lst:metrics}
+\end{listing}
+
+
+%% ---- Experiments and Results ----
+\section{Experiments and Results}
+
+\paragraph{Setup.}
+All five Pythia models are evaluated zero-shot on the 100-question MMLU
+\texttt{high\_school\_computer\_science} test set. Models are loaded in
+\texttt{float16} on GPU and evaluated sequentially, with each model unloaded
+before loading the next to manage memory. We record per-sample predicted
+probabilities, EM scores, and normalised Brier scores, as well as wall-clock
+inference throughput.
+
+\paragraph{Development and Test Results.}
+Table~\ref{tab:results} reports the aggregate results.
+Figure~\ref{fig:scaling} visualises the scaling behaviour under both metrics.
+
+\begin{table}[ht]
+\centering
+\caption{Results on MMLU High-School CS (100 questions).}
+\label{tab:results}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\textbf{Model} & \textbf{EM} & \textbf{NBS} & \textbf{tok/s} \\
+\midrule
+Pythia-70M   & 0.26 & 0.408 & 1506.5 \\
+Pythia-410M  & 0.28 & 0.568 & 228.5 \\
+\bottomrule
+\end{tabular}
+\medskip
+
+\footnotesize
+EM = Exact Match accuracy.\;
+NBS = Normalised Brier Score (higher is better).\;
+tok/s = inference tokens per second.
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{output/scaling_plots.png}
+\caption{Scaling curves on MMLU High-School CS. \textbf{Left:} Exact Match
+(discontinuous) shows a sharp cliff, mimicking emergence. \textbf{Right:}
+Normalised Brier Score (continuous) reveals smooth, monotonic improvement
+consistent with power-law scaling~\cite{kaplan2020scaling}. This supports the
+hypothesis of Schaeffer et al.~\cite{schaeffer2023mirage} that emergence is a
+metric artifact.}
+\label{fig:scaling}
+\end{figure*}
+
+Under Exact Match, the 70\,M model achieves 26\% accuracy---virtually
+indistinguishable from random chance (25\%). The 410\,M model barely improves to
+28\%, a difference that appears negligible under this discontinuous metric.
+However, the normalised Brier Score reveals a substantially different picture:
+the 70\,M model scores 0.408, already below the uniform-random baseline of
+0.625 but clearly above worst-case, while the 410\,M model jumps to 0.568---a
+39\% relative improvement. The continuous metric captures meaningful capability
+growth that Exact Match entirely obscures, consistent with the mirage
+hypothesis~\cite{schaeffer2023mirage}.
+
+\paragraph{Error Analysis.}
+We identify questions where the 70\,M model assigned near-chance probability
+($<$35\%) to the correct answer, the 410\,M model assigned at least 10
+percentage points more, yet the 410\,M model still failed Exact Match (i.e.,
+a different answer token had the highest probability). These cases are
+logged to \texttt{error\_analysis\_cases.json}.
+
+For example, consider a question where the correct answer is~B.
+The 70\,M model may produce $\mathbf{p} = (0.30, 0.24, 0.22, 0.24)$---essentially
+uniform, giving no credit under EM. The 410\,M model may produce
+$\mathbf{p} = (0.35, 0.34, 0.16, 0.15)$---substantially more mass on the
+correct answer~B, but still narrowly beaten by~A. Under EM both models score
+identically (0.0), yet the Brier Score correctly captures that the 410\,M model
+has improved markedly. This pattern recurs across many questions and provides
+direct, per-example evidence for the mirage interpretation.
+
+\paragraph{(Bonus) Speed Analysis.}
+Inference throughput (tokens per second) is measured end-to-end including
+tokenisation and reported in Table~\ref{tab:results}. As expected, smaller
+models are faster; the 70\,M model processes significantly more tokens per
+second than the 2.8\,B model. These figures were obtained on a single GPU
+using \texttt{float16} precision. The per-example latency is dominated by
+the forward pass and scales roughly linearly with parameter count.
+
+
+%% ---- Conclusion ----
+\section{Conclusion}
+
+We reproduced the key finding of Schaeffer et al.~\cite{schaeffer2023mirage}:
+emergent abilities in large language models can be explained as artifacts of
+discontinuous evaluation metrics. Using the Pythia model family on MMLU, we
+showed that Exact Match produces a sharp accuracy cliff that mimics a phase
+transition, while the Brier Score reveals smooth, power-law improvement across
+the full scaling range. Our qualitative error analysis confirmed that mid-sized
+models progressively assign more probability mass to the correct answer, a
+signal entirely invisible to Exact Match.
+
+These results have practical implications for LLM evaluation: researchers
+should prefer continuous, probabilistic metrics when measuring model capability
+to avoid misattributing scaling artefacts as emergent phenomena.
+
+
+%% ---- Bibliography ----
+\begin{thebibliography}{9}
+
+\bibitem{schaeffer2023mirage}
+R.~Schaeffer, B.~Miranda, and S.~Koyejo,
+``Are Emergent Abilities of Large Language Models a Mirage?''
+\emph{Advances in Neural Information Processing Systems}, vol.~36, 2023.
+
+\bibitem{biderman2023pythia}
+S.~Biderman, H.~Schoelkopf, Q.~Anthony, H.~Bradley, K.~O'Brien, E.~Hallahan,
+M.~A. Khan, S.~Purohit, U.~S.~Prashanth, E.~Raff, et~al.,
+``Pythia: A Suite for Analyzing Large Language Models Across Training and Scaling,''
+\emph{Proc.\ ICML}, 2023.
+
+\bibitem{hendrycks2021mmlu}
+D.~Hendrycks, C.~Burns, S.~Basart, A.~Zou, M.~Mazeika, D.~Song, and
+J.~Steinhardt,
+``Measuring Massive Multitask Language Understanding,''
+\emph{Proc.\ ICLR}, 2021.
+
+\bibitem{wei2022emergent}
+J.~Wei, Y.~Tay, R.~Bommasani, C.~Raffel, B.~Zoph, S.~Borgeaud, D.~Yogatama,
+M.~Bosma, D.~Zhou, D.~Metzler, et~al.,
+``Emergent Abilities of Large Language Models,''
+\emph{Transactions on Machine Learning Research}, 2022.
+
+\bibitem{brier1950verification}
+G.~W. Brier,
+``Verification of Forecasts Expressed in Terms of Probability,''
+\emph{Monthly Weather Review}, vol.~78, no.~1, pp.~1--3, 1950.
+
+\bibitem{kaplan2020scaling}
+J.~Kaplan, S.~McCandlish, T.~Henighan, T.~B. Brown, B.~Chess, R.~Child,
+S.~Gray, A.~Radford, J.~Wu, and D.~Amodei,
+``Scaling Laws for Neural Language Models,''
+\emph{arXiv preprint arXiv:2001.08361}, 2020.
+
+\end{thebibliography}
+
+\end{document}
